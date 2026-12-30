@@ -17,9 +17,17 @@ To set the admin email and password at any time (also if you forget them): `npm 
 | Role | Can do |
 | --- | --- |
 | admin | Everything, including team, tax rates, voiding invoices and the audit log |
-| sales | Leads, quotes, import, conversion, guests, bookings, documents |
+| sales | Their own leads, quotes, import, conversion, guests, bookings, documents |
 | ops | Guests, bookings, itineraries, documents |
 | accounts | Invoices, payments, finance reports (no document vault) |
+
+## Employees and sharing out leads
+An admin adds employees under Settings → Team with a username (or email), a role and a first password. Disabling someone signs them out at once.
+New leads start with nobody assigned. Under Leads → Distribute leads, an admin splits the unassigned open leads evenly between sales employees, or types a number for each.
+Leads that already have someone are never moved. An admin can also reassign a single lead from its own page. Both are recorded in the lead's activity.
+
+Only admins see every lead. Everyone else sees only leads assigned to them, including on the dashboard and in exports; guests and bookings are shared.
+A lead an employee adds or imports becomes theirs. If the customer already has an open lead with a colleague, the enquiry is added to that lead and stays with the colleague.
 
 ## Connect the websites
 Each website's **server** sends new enquiries to the CRM. Never put the key in browser code.

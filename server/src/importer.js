@@ -19,7 +19,7 @@ const count = (v, fallback) => { const n = parseInt(v, 10); return n >= 0 && n <
 // Only unambiguous dates are used. Others stay in the message, because 03/04 could mean March or April.
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
-export async function importLeads(file, site, by) {
+export async function importLeads(file, site, by, owner) {
   let rows;
   try {
     rows = /\.csv$/i.test(file.originalname)
@@ -41,7 +41,7 @@ export async function importLeads(file, site, by) {
         name: get("name").slice(0, 120), phone: get("phone"), email: get("email"), destination: get("destination").slice(0, 200), source: "import", site,
         travelDate: isDate(date) ? date : "", adults: count(get("adults"), 1), children: count(get("children"), 0),
         message: [get("message"), date && !isDate(date) ? `Travel date: ${date}` : ""].filter(Boolean).join("\n").slice(0, 4000),
-      }, by);
+      }, by, { owner });
       out[result] += 1;
     } catch (err) {
       if (!(err instanceof HttpError)) throw err;

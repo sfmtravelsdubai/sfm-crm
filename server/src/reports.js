@@ -1,15 +1,16 @@
 import { Booking, Doc, Guest, Invoice, Lead, OPEN_STAGES, today } from "./models.js";
 const group = (M, field, match = {}) => M.aggregate([{ $match: match }, { $group: { _id: `$${field}`, n: { $sum: 1 } } }, { $sort: { n: -1 } }]);
 
-export async function reports(role, days) {
+export async function reports(user, days) {
+  const { role } = user, mine = role === "admin" ? {} : { assignedTo: user._id }; // employees only see their own leads
   const since = { createdAt: { $gte: new Date(Date.now() - days * 864e5) } };
   const now = today(), soon = today(30), passportLimit = today(180);
   const active = { status: { $in: ["confirmed", "in-progress"] } };
   const [stages, sources, sites, booked, followUps, waiting, trips, docs, guests] = await Promise.all([
-    group(Lead, "stage", since), group(Lead, "source", since), group(Lead, "site", since),
+    ...["stage", "source", "site"].map((f) => group(Lead, f, { ...since, ...mine })),
     Booking.aggregate([{ $match: { ...since, status: { $ne: "cancelled" } } }, { $group: { _id: "$currency", n: { $sum: 1 }, amount: { $sum: "$amount" } } }]),
-    Lead.aggregate([{ $match: { stage: { $in: OPEN_STAGES }, nextFollowUp: { $gt: "", $lte: now } } }, { $sort: { nextFollowUp: 1 } }, { $limit: 20 }, { $project: { ref: 1, name: 1, phone: 1, nextFollowUp: 1, stage: 1 } }]),
-    Lead.aggregate([{ $match: { stage: { $in: OPEN_STAGES }, waitingSince: { $ne: null } } }, { $sort: { waitingSince: 1 } }, { $limit: 20 }, { $project: { name: 1, source: 1, waitingSince: 1 } }]),
+    Lead.aggregate([{ $match: { ...mine, stage: { $in: OPEN_STAGES }, nextFollowUp: { $gt: "", $lte: now } } }, { $sort: { nextFollowUp: 1 } }, { $limit: 20 }, { $project: { ref: 1, name: 1, phone: 1, nextFollowUp: 1, stage: 1 } }]),
+    Lead.aggregate([{ $match: { ...mine, stage: { $in: OPEN_STAGES }, waitingSince: { $ne: null } } }, { $sort: { waitingSince: 1 } }, { $limit: 20 }, { $project: { name: 1, source: 1, waitingSince: 1 } }]),
     Booking.aggregate([{ $match: { ...active, startDate: { $gte: now, $lte: soon } } }, { $sort: { startDate: 1 } }, { $limit: 20 }, { $project: { ref: 1, title: 1, startDate: 1, status: 1, guest: 1 } }]),
     Doc.aggregate([{ $match: { expiresOn: { $gt: "", $lte: passportLimit } } }, { $sort: { expiresOn: 1 } }, { $limit: 20 }, { $project: { name: 1, kind: 1, expiresOn: 1, guest: 1 } }]),
     Guest.aggregate([{ $unwind: "$family" }, { $match: { "family.passportExpiry": { $gt: "", $lte: passportLimit } } }, { $sort: { "family.passportExpiry": 1 } }, { $limit: 20 }, { $project: { guest: "$_id", name: "$family.name", expiresOn: "$family.passportExpiry" } }]),

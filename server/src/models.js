@@ -18,7 +18,8 @@ const ts = { timestamps: true };
 const money = { type: Number, min: 0, validate: Number.isSafeInteger };
 
 export const User = model("User", new Schema({
-  name: String, email: { type: String, unique: true }, passwordHash: { type: String, select: false },
+  name: String, email: { type: String, unique: true }, // what the person logs in with: a username or an email
+  passwordHash: { type: String, select: false },
   role: { type: String, enum: ROLES }, active: { type: Boolean, default: true }, tokenVersion: { type: Number, default: 0 },
 }, ts));
 

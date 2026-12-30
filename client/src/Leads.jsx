@@ -8,7 +8,7 @@ const inDays = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString("en-CA
 export function Leads() {
   const me = useMe(), edit = can(me, "sales");
   const [params, setParams] = useSearchParams();
-  const [f, setF] = useState({ q: "", site: "", source: "", mine: "", due: "" }), [limit, setLimit] = useState(50), [dialog, setDialog] = useState(""), [over, setOver] = useState("");
+  const [f, setF] = useState({ q: "", site: "", source: "", mine: "", unassigned: "", due: "" }), [limit, setLimit] = useState(50), [dialog, setDialog] = useState(""), [over, setOver] = useState("");
   const query = new URLSearchParams(f), { data, error, reload } = useApi(`/leads/board?${query}&limit=${limit}`);
   const { error: moveError, run } = useAction();
   const open = params.get("open"), show = (id, extra = {}) => setParams(id ? { open: id, ...extra } : {});
@@ -21,11 +21,11 @@ export function Leads() {
     run(async () => { await api(`/leads/${id}`, { method: "PATCH", body: { stage } }); await reload(); toast(`Moved to ${stage}`); });
   };
   return <>
-    <div className="head"><h1>Leads</h1>{edit && <div className="row"><a className="button" href={`/api/leads/export.csv?${query}`} download>Export CSV</a><button onClick={() => setDialog("import")}>Import Excel / CSV</button><button className="primary" onClick={() => setDialog("new")}>Add lead</button></div>}</div>
+    <div className="head"><h1>{me.role === "admin" ? "Leads" : "My leads"}</h1>{edit && <div className="row"><a className="button" href={`/api/leads/export.csv?${query}`} download>Export CSV</a>{me.role === "admin" && <button onClick={() => setDialog("distribute")}>Distribute leads</button>}<button onClick={() => setDialog("import")}>Import Excel / CSV</button><button className="primary" onClick={() => setDialog("new")}>Add lead</button></div>}</div>
     <div className="row filters"><input type="search" placeholder="Search name, phone, reference" aria-label="Search leads" value={f.q} onChange={set("q")} />
       <select aria-label="Website" value={f.site} onChange={set("site")}><option value="">Both websites</option><Options of={SITES} /></select>
       <select aria-label="Source" value={f.source} onChange={set("source")}><option value="">All sources</option><Options of={SOURCES} /></select>
-      <label className="check"><input type="checkbox" checked={!!f.mine} onChange={set("mine")} /> My leads</label><label className="check"><input type="checkbox" checked={!!f.due} onChange={set("due")} /> Follow-up due</label></div>
+      {me.role === "admin" && <><label className="check"><input type="checkbox" checked={!!f.mine} onChange={(e) => setF({ ...f, mine: e.target.checked ? "1" : "", unassigned: "" })} /> My leads</label><label className="check"><input type="checkbox" checked={!!f.unassigned} onChange={(e) => setF({ ...f, unassigned: e.target.checked ? "1" : "", mine: "" })} /> Unassigned</label></>}<label className="check"><input type="checkbox" checked={!!f.due} onChange={set("due")} /> Follow-up due</label></div>
     {data ? <Err>{error || moveError}</Err> : <Loading error={error} />}
     {data && <><div className="board">{data.columns.map(({ stage, items, total }) => <section key={stage} aria-label={stage} className={over === stage ? "over" : ""} onDragOver={(e) => { if (edit) { e.preventDefault(); setOver(stage); } }} onDragLeave={(e) => e.currentTarget.contains(e.relatedTarget) || setOver("")} onDrop={drop(stage)}>
       <h2>{stage} <em>{total}</em></h2>{items.map((l) => { const q = l.quotes.at(-1), openLead = !["won", "lost"].includes(stage); return <button key={l._id} className="lead" draggable={edit && !l.booking} onDragStart={(e) => e.dataTransfer.setData("text/plain", `${l._id}|${stage}`)} onClick={() => show(l._id)}>
@@ -34,8 +34,9 @@ export function Leads() {
         {openLead && l.nextFollowUp && <small className={l.nextFollowUp <= data.today ? "late" : ""}>{l.nextFollowUp < data.today ? "Overdue" : "Follow up"} {day(l.nextFollowUp)}</small>}
         <small>{l.source} · {l.site.replace("sfmtravels", "")}{l.assignedTo ? ` · ${l.assignedTo.name}` : ""}</small></button>; })}
       {!total && <p className="empty">No leads</p>}{total > items.length && (limit < 500 ? <button onClick={() => setLimit(limit + 100)}>Show more ({total - items.length})</button> : <p className="empty">{total - items.length} more. Search to find them.</p>)}</section>)}</div></>}
-    {dialog === "new" && <NewLead onClose={() => setDialog("")} onDone={({ lead, result }) => { setDialog(""); reload(); show(lead._id); toast(result === "merged" ? "Added to this person's open lead" : "Lead added"); }} />}
+    {dialog === "new" && <NewLead onClose={() => setDialog("")} onDone={({ lead, result, handledBy }) => { setDialog(""); reload(); if (!lead) return toast(`${handledBy} already has this customer. Your enquiry was added to their lead.`); show(lead._id); toast(result === "merged" ? "Added to this person's open lead" : "Lead added"); }} />}
     {dialog === "import" && <Import onClose={() => setDialog("")} onDone={reload} />}
+    {dialog === "distribute" && <Distribute onClose={() => setDialog("")} onDone={({ total }) => { setDialog(""); reload(); toast(`${plural(total, "lead")} distributed`); }} />}
     {open && <Lead key={open} id={open} then={params.get("then")} edit={edit} onClose={() => show()} onChange={reload} />}
   </>;
 }
@@ -57,7 +58,25 @@ function Import({ onClose, onDone }) {
     {out && <div role="status"><p><b>{out.created}</b> added, <b>{out.merged}</b> matched to open leads, <b>{out.skipped.length}</b> skipped.</p><ul>{out.skipped.slice(0, 50).map((s) => <li key={s.row}>Row {s.row}: {s.reason}</li>)}</ul></div>}
     <button className="primary" disabled={busy}>{busy ? "Importing…" : "Import"}</button></form></Modal>;
 }
+function Distribute({ onClose, onDone }) {
+  const [site, setSite] = useState(""), [off, setOff] = useState([]), [typed, setTyped] = useState(null); // typed: the admin's own numbers, instead of an even split
+  const { data, error: loadError } = useApi(`/leads/distribute?site=${site}`), { busy, error, run } = useAction();
+  if (!data) return <Modal title="Distribute leads" onClose={onClose}><Loading error={loadError} /></Modal>;
+  const { unassigned, staff } = data, on = staff.filter((u) => !off.includes(u._id));
+  const even = Object.fromEntries(on.map((u, i) => [u._id, Math.floor(unassigned / on.length) + (i < unassigned % on.length ? 1 : 0)]));
+  const counts = typed ?? even, shares = on.map((u) => ({ user: u._id, count: Number(counts[u._id]) || 0 })).filter((s) => s.count > 0), total = shares.reduce((a, s) => a + s.count, 0);
+  const toggle = (u) => { setTyped(null); setOff(off.includes(u._id) ? off.filter((x) => x !== u._id) : [...off, u._id]); };
+  return <Modal title="Distribute leads" onClose={onClose}><form className="form" onSubmit={(e) => { e.preventDefault(); run(async () => onDone(await api("/leads/distribute", { method: "POST", body: { ...(site ? { site } : {}), shares } }))); }}>
+    <Field label="Website / market"><select value={site} onChange={(e) => { setSite(e.target.value); setTyped(null); }}><option value="">Both websites</option><Options of={SITES} /></select></Field>
+    <p><b>{plural(unassigned, "open lead")}</b> with nobody assigned. The oldest are given out first.</p>
+    {staff.length ? <div className="scroll"><table><thead><tr><th>Employee</th><th>Open leads now</th><th>Give</th></tr></thead><tbody>{staff.map((u) => { const active = !off.includes(u._id); return <tr key={u._id}><td><label className="check"><input type="checkbox" checked={active} onChange={() => toggle(u)} /> {u.name}</label></td><td>{u.open}</td><td><input type="number" min="0" max={Math.min(unassigned, 5000)} aria-label={`Leads for ${u.name}`} disabled={!active} value={active ? counts[u._id] : 0} onChange={(e) => setTyped({ ...counts, [u._id]: e.target.value })} /></td></tr>; })}</tbody></table></div>
+      : <Empty>No active sales employees yet. <Link to="/settings">Add them in Settings</Link>.</Empty>}
+    {typed && <button type="button" onClick={() => setTyped(null)}>Split evenly</button>}
+    <Err>{error || loadError || (total > unassigned ? `That is ${total} leads, but only ${unassigned} are unassigned.` : "")}</Err>
+    <button className="primary" disabled={busy || !total || total > unassigned}>{total ? `Distribute ${plural(total, "lead")}` : "Nothing to distribute"}</button></form></Modal>;
+}
 function Lead({ id, then, edit, onClose, onChange }) {
+  const me = useMe();
   const { data: l, error: loadError, reload } = useApi(`/leads/${id}`), { data: staff } = useApi("/staff");
   const { busy, error, run } = useAction(), go = useNavigate(), [panel, setPanel] = useState(then ?? "");
   const act = (path, method, body, done) => run(async () => { await api(`/leads/${id}${path}`, { method, body }); await reload(); onChange(); setPanel(""); if (done) toast(done); return true; });
@@ -74,7 +93,7 @@ function Lead({ id, then, edit, onClose, onChange }) {
       {l.message && <p className="note">{l.message}</p>}{openLead && <button className="small" onClick={() => setPanel("edit")}>Edit details</button>}</>}
     {l.booking ? <p><Link to={`/bookings/${l.booking._id}`}>Open booking {l.booking.ref}</Link></p> : edit && <><h3>Next step</h3><div className="form two">
       <Field label="Stage"><select value={panel === "lost" ? "lost" : l.stage} disabled={busy} onChange={(e) => (e.target.value === "lost" ? setPanel("lost") : patch({ stage: e.target.value }, `Moved to ${e.target.value}`))}><Options of={STAGES.filter((s) => s !== "won")} /></select></Field>
-      <Field label="Assigned to"><select value={l.assignedTo?._id ?? ""} disabled={busy} onChange={(e) => patch({ assignedTo: e.target.value || null })}><option value="">Nobody</option>{staff?.map((u) => <option key={u._id} value={u._id}>{u.name}</option>)}</select></Field>
+      {me.role === "admin" && <Field label="Assigned to"><select value={l.assignedTo?._id ?? ""} disabled={busy} onChange={(e) => patch({ assignedTo: e.target.value || null })}><option value="">Nobody</option>{staff?.map((u) => <option key={u._id} value={u._id}>{u.name}</option>)}</select></Field>}
       <Field label="Follow up on" key={l.nextFollowUp} type="date" defaultValue={l.nextFollowUp} onBlur={(e) => e.target.value !== (l.nextFollowUp ?? "") && patch({ nextFollowUp: e.target.value })} /><div className="row">{[["Tomorrow", 1], ["3 days", 3], ["1 week", 7]].map(([t, n]) => <button key={n} className="small" disabled={busy} onClick={() => patch({ nextFollowUp: inDays(n) })}>{t}</button>)}</div></div>
       {panel === "lost" && l.stage !== "lost" && <form className="form panel" onSubmit={(e) => patch({ stage: "lost", ...fields(e) }, "Marked as lost")}><Field label="Why was this lead lost?" name="lostReason" required autoFocus /><div className="row"><button className="primary" disabled={busy}>Mark as lost</button><button type="button" onClick={() => setPanel("")}>Cancel</button></div></form>}</>}
     <h3>Quotes</h3>{l.quotes.length ? <ul className="list">{l.quotes.map((x) => <li key={x._id}><b>{money(x.amount, x.currency)}</b><span>{x.details}</span><small>{day(x.at)}</small></li>)}</ul> : <Empty>No quotes yet.</Empty>}

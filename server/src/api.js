@@ -6,7 +6,7 @@ import { HttpError, allow, changePassword, hash, login, loginLimiter, logout, re
 import { addPayment, createInvoice, reversePayment } from "./billing.js";
 import { sendCsv } from "./csv.js";
 import { importLeads } from "./importer.js";
-import { captureLead, convertLead, normalisePhone } from "./leads.js";
+import { captureLead, convertLead, distributeLeads, distribution, normalisePhone } from "./leads.js";
 import { Audit, BOOKING_STATUSES, Booking, CURRENCIES, DOC_KINDS, Doc, Guest, Invoice, Lead, OPEN_STAGES, ROLES, SITES, STAGES, Settings, User, getSettings, today } from "./models.js";
 import { reports } from "./reports.js";
 import { TYPES, checkUrl, getFile, looksLike, putFile, removeFile, signUrl } from "./vault.js";
@@ -52,10 +52,15 @@ const LeadFields = z.object({
   name: text(120).min(1), phone: text(40), email: text(200), site: z.enum(SITES), destination: text(200), travelDate: date,
   adults: z.number().int().min(1).max(500), children: z.number().int().min(0).max(500), message: text(4000),
 });
+// Only an admin sees every lead. Everyone else gets their own; any other lead looks like it does not exist.
+const own = (req) => (req.user.role === "admin" ? {} : { assignedTo: req.user._id });
+const owner = (req) => (req.user.role === "admin" ? undefined : req.user._id);
 const leadFilter = (req) => ({
   ...pick(req, "stage", "source", "site"), ...search(req.query.q, ["name", "phone", "email", "ref", "destination"]),
   ...(req.query.mine === "1" ? { assignedTo: req.user._id } : {}),
+  ...(req.query.unassigned === "1" ? { assignedTo: null } : {}),
   ...(req.query.due === "1" ? { stage: mongoose.trusted({ $in: OPEN_STAGES }), nextFollowUp: mongoose.trusted({ $gt: "", $lte: today() }) } : {}),
+  ...own(req), // last, so no filter above can widen it
 });
 // Each column is loaded separately, so old open leads never drop off the board behind newer ones.
 api.get("/leads/board", async (req, res) => {
@@ -83,38 +88,54 @@ api.get("/leads", async (req, res) => {
 });
 api.post("/leads", sales, async (req, res) => {
   const d = LeadFields.partial().required({ name: true, site: true }).extend({ source: z.enum(["phone", "walk-in", "referral", "whatsapp"]) }).parse(req.body);
-  const { lead, result } = await captureLead(d, req.user.name);
+  const { lead, result } = await captureLead(d, req.user.name, { owner: owner(req) });
+  if (owner(req) && !lead.assignedTo?.equals(req.user._id)) {
+    const handler = await User.findById(lead.assignedTo).select("name");
+    return res.json({ lead: null, result, handledBy: handler?.name ?? "someone else" });
+  }
   res.status(result === "created" ? 201 : 200).json({ lead, result });
 });
 api.post("/leads/import", sales, upload, async (req, res) => {
   const site = z.enum(SITES).parse(req.body?.site);
   if (!req.file) throw new HttpError(400, "Choose a file");
-  const out = await importLeads(req.file, site, req.user.name);
+  const out = await importLeads(req.file, site, req.user.name, owner(req));
   await audit(req, "import leads", `${out.created} created, ${out.merged} merged`);
   res.json(out);
 });
-api.get("/leads/:id", async (req, res) => res.json(found(await Lead.findById(req.params.id).populate("assignedTo", "name").populate("booking", "ref"))));
+api.get("/leads/distribute", allow(), async (req, res) => res.json(await distribution(z.enum(SITES).optional().parse(req.query.site || undefined))));
+api.post("/leads/distribute", allow(), async (req, res) => {
+  const d = z.object({ site: z.enum(SITES).optional(), shares: z.array(z.object({ user: id, count: z.number().int().min(1).max(5000) })).min(1).max(200) }).parse(req.body);
+  const out = await distributeLeads(d.shares, d.site, req.user.name);
+  await audit(req, "distribute leads", out.map((x) => `${x.name}: ${x.count}`).join(", "));
+  res.json({ total: out.reduce((a, x) => a + x.count, 0), shares: out });
+});
+api.get("/leads/:id", async (req, res) => res.json(found(await Lead.findOne({ _id: req.params.id, ...own(req) }).populate("assignedTo", "name").populate("booking", "ref"))));
 api.patch("/leads/:id", sales, async (req, res) => {
   const d = LeadFields.omit({ site: true }).partial().extend({
     stage: z.enum(STAGES.filter((s) => s !== "won")).optional(), lostReason: text(300).optional(), nextFollowUp: date.optional(), assignedTo: id.nullable().optional(), answered: z.literal(true).optional(),
   }).parse(req.body);
-  const lead = found(await Lead.findById(req.params.id));
+  const lead = found(await Lead.findOne({ _id: req.params.id, ...own(req) }));
   if (d.phone !== undefined) d.phone = validPhone(d.phone, lead.site);
   if (d.email) d.email = d.email.toLowerCase();
   if (!(d.phone ?? lead.phone) && !(d.email ?? lead.email)) throw new HttpError(400, "Keep a phone number or an email");
   if (lead.booking && d.stage) throw new HttpError(409, "A converted lead stays won");
   if (d.stage && d.stage !== lead.stage) lead.activities.push({ type: "stage", text: `${lead.stage} → ${d.stage}${d.lostReason ? `: ${d.lostReason}` : ""}`, by: req.user.name });
+  if (d.assignedTo !== undefined && String(d.assignedTo ?? "") !== String(lead.assignedTo ?? "")) {
+    if (req.user.role !== "admin") throw new HttpError(403, "Only an admin can reassign a lead");
+    const to = d.assignedTo && found(await User.findById(d.assignedTo));
+    lead.activities.push({ type: "assigned", text: to ? `Assigned to ${to.name}` : "Assigned to nobody", by: req.user.name });
+  }
   const { answered, ...changes } = d;
   if (answered || (d.stage && d.stage !== lead.stage)) lead.waitingSince = undefined;
   res.json(await lead.set(changes).save());
 });
 api.post("/leads/:id/notes", sales, async (req, res) => {
   const d = z.object({ text: text(4000).min(1), type: z.enum(["note", "call", "whatsapp", "email"]).default("note") }).parse(req.body);
-  res.json(found(await Lead.findByIdAndUpdate(req.params.id, { $push: { activities: { ...d, by: req.user.name } }, ...(d.type === "note" ? {} : { $unset: { waitingSince: 1 } }) }, { returnDocument: "after" })));
+  res.json(found(await Lead.findOneAndUpdate({ _id: req.params.id, ...own(req) }, { $push: { activities: { ...d, by: req.user.name } }, ...(d.type === "note" ? {} : { $unset: { waitingSince: 1 } }) }, { returnDocument: "after" })));
 });
 api.post("/leads/:id/quotes", sales, async (req, res) => {
   const d = z.object({ amount: positive, currency: z.enum(CURRENCIES), details: text(4000).default("") }).parse(req.body);
-  const lead = found(await Lead.findById(req.params.id));
+  const lead = found(await Lead.findOne({ _id: req.params.id, ...own(req) }));
   if (lead.booking) throw new HttpError(409, "This lead is already converted");
   lead.quotes.push({ ...d, by: req.user.name });
   lead.stage = "quoted";
@@ -124,7 +145,7 @@ api.post("/leads/:id/quotes", sales, async (req, res) => {
 });
 api.post("/leads/:id/convert", sales, async (req, res) => {
   const d = z.object({ amount: positive.optional(), currency: z.enum(CURRENCIES).optional(), title: text(200).optional(), startDate: date.optional(), endDate: date.optional() }).parse(req.body ?? {});
-  res.status(201).json(await convertLead(req.params.id, d, req.user.name));
+  res.status(201).json(await convertLead(req.params.id, d, req.user.name, own(req)));
 });
 
 /* ---- Guests ---- */
@@ -247,15 +268,16 @@ api.post("/invoices/:id/void", allow(), async (req, res) => {
 });
 
 /* ---- Reports and admin ---- */
-api.get("/reports", async (req, res) => res.json(await reports(req.user.role, Math.min(730, Math.max(1, parseInt(req.query.days, 10) || 30)))));
+api.get("/reports", async (req, res) => res.json(await reports(req.user, Math.min(730, Math.max(1, parseInt(req.query.days, 10) || 30)))));
 const admin = allow();
+const LoginName = text(200).toLowerCase().pipe(z.email().or(z.string().regex(/^[a-z0-9][a-z0-9._-]{2,39}$/, "Use a username of 3 to 40 letters, numbers, dots, dashes or underscores, or an email")));
 const UserFields = z.object({ name: text(120).min(1), role: z.enum(ROLES), active: z.boolean(), password: z.string().min(10).max(72) });
 api.get("/users", admin, async (_req, res) => res.json(await User.find().sort("name")));
 api.post("/users", admin, async (req, res) => {
-  const { password, ...d } = UserFields.omit({ active: true }).extend({ email: z.email().max(200) }).parse(req.body);
-  const email = d.email.toLowerCase();
-  if (await User.exists({ email })) throw new HttpError(409, "That email already has an account");
-  const u = await User.create({ ...d, email, passwordHash: await hash(password) });
+  const { password, ...d } = UserFields.omit({ active: true }).extend({ email: LoginName }).parse(req.body);
+  const { email } = d;
+  if (await User.exists({ email })) throw new HttpError(409, "That username is already taken");
+  const u = await User.create({ ...d, passwordHash: await hash(password) });
   await audit(req, "create user", email);
   res.status(201).json({ id: u.id });
 });

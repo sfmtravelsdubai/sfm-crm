@@ -15,10 +15,10 @@ const setSession = (res, u) => res.cookie("crm", jwt.sign({ sub: u.id, v: u.toke
 
 export async function login(req, res) {
   const { email, password } = req.body ?? {};
-  if (typeof email !== "string" || typeof password !== "string") throw new HttpError(400, "Enter your email and password");
+  if (typeof email !== "string" || typeof password !== "string") throw new HttpError(400, "Enter your username and password");
   const u = await User.findOne({ email: email.trim().toLowerCase(), active: true }).select("+passwordHash");
   const ok = await bcrypt.compare(password, u?.passwordHash ?? DUMMY); // same work either way, so timing does not reveal accounts
-  if (!u || !ok) throw new HttpError(401, "Wrong email or password");
+  if (!u || !ok) throw new HttpError(401, "Wrong username or password");
   setSession(res, u);
   res.json({ id: u.id, name: u.name, email: u.email, role: u.role });
 }
