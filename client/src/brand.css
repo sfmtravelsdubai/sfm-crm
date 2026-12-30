@@ -1,0 +1,48 @@
+/* The navy and gold of the SFM seal, matching the website (sfm-dubai/frontend/src/premium.css). Loaded after styles.css. */
+:root{
+  --ink:light-dark(#0e1a33,#eef1f8);--dim:light-dark(#55607a,#a4afc6);--bg:light-dark(#f3f5fa,#081226);--card:light-dark(#fff,#0f1d3a);
+  --line:light-dark(#dfe4ee,#22335a);--soft:light-dark(#e6ecf9,#1a2f5e);--brand:light-dark(#12295c,#d3ab55);--on:light-dark(#fff,#0a1a3c);--link:light-dark(#1f479c,#a3bdf2);
+  --night:#0a1a3c;--night-line:#22355f;--au:#d3ab55;--au-hi:#e4c47c;--au-ink:light-dark(#86651c,#d9b76c);--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body{font-family:var(--sans)}
+h1,h2{font-weight:600;text-wrap:balance}h1{font-size:1.75rem;line-height:1.2}h2{font-size:1.15rem;line-height:1.25}
+a,.link{color:var(--link)}::selection{background:var(--au);color:#0a1a3c}:focus-visible{outline-color:var(--au)}
+.seal{border-radius:50%;background:#fff;flex:none}
+button,.button,input,select,textarea{border-radius:4px}.card,dialog,.board section,.lead,.note,.panel{border-radius:6px}
+.primary:hover:not(:disabled){background:light-dark(#1f479c,#e4c47c);border-color:light-dark(#1f479c,#e4c47c)}
+
+/* navigation */
+.shell{grid-template-columns:224px minmax(0,1fr)}
+nav{background:var(--night);color:#fff;border-right:0;padding:22px 14px;gap:2px}
+nav strong{font:600 1.1rem var(--sans);gap:12px;padding:0 8px 22px}
+nav a{color:#c8d1e6;padding:10px 12px;border-radius:4px}nav a:hover{background:#14284f;color:#fff}nav a.active{background:#14284f;color:var(--au-hi);font-weight:600}
+.who{border-top:1px solid var(--night-line);padding-top:16px}.who small,.who .ghost{color:#a4afc6}.who .ghost{justify-self:start;border-color:var(--night-line)}.who .ghost:hover{color:#fff;border-color:var(--au)}
+.shell>main{padding:30px 32px}
+
+/* headings carry the website's short gold rule */
+.head:not(.banner) h1::after{content:"";display:block;width:44px;height:2px;background:var(--au);margin-top:10px}
+.banner{background:url("./assets/skyline.jpg") center 58%/cover,var(--night);box-shadow:inset 0 0 0 100vmax rgba(6,17,41,.62);color:#fff;border-radius:6px;padding:38px 30px;margin-bottom:20px}
+.banner h1{font-size:2rem}.banner p{margin:8px 0 0}
+.stat{border-top:3px solid var(--au)}.stat strong{font-size:1.6rem;font-weight:600}
+.bars b{background:light-dark(#1f479c,#d3ab55)}
+
+/* leads */
+.board section{background:light-dark(#e9edf6,#0b1830)}.board h2{font-size:1rem}.board section.over{outline-color:var(--au)}
+.lead b{color:var(--au-ink)}.lead:hover{border-color:var(--au)!important}
+dialog>header h2{font-size:1.25rem}dialog::backdrop{background:rgba(6,17,41,.66)}
+.toast{background:var(--night);color:#fff;border-bottom:2px solid var(--au)}
+.invoice header h2{font-size:1.25rem}.invoice .total td{border-top:2px solid var(--au)}
+
+/* login */
+.login{background:url("./assets/skyline.jpg") center/cover,var(--night);box-shadow:inset 0 0 0 100vmax rgba(6,17,41,.55)}
+.login form{width:min(400px,100%);padding:34px;border:0}.login h1,.login form>p{text-align:center;margin:0}.login form>p{color:var(--dim)}.login .primary{padding:12px}
+
+@media(max-width:760px){
+  .shell{grid-template-columns:minmax(0,1fr)}nav{padding:10px 12px}nav strong{padding:0 8px 0 0}nav strong span{display:none}
+  .who{border:0;padding:0 0 0 6px}.shell>main{padding:20px 16px}.banner{padding:28px 20px}h1{font-size:1.5rem}.banner h1{font-size:1.7rem}}
+@media print{body{background:#fff}.shell>main{padding:0}}
+.banner select{color:var(--ink)}
+.stat{min-width:0;container-type:inline-size}.stat strong{font-size:clamp(1rem,13.5cqi,1.6rem);white-space:nowrap}
+.board em{font-family:var(--sans);font-size:.9rem}
+@media(min-width:761px){.board{grid-template-columns:repeat(6,minmax(148px,1fr))}}
+.login .seal{justify-self:center}.login .field label{font-size:.85rem;color:var(--dim)}
+.secret{position:relative}.secret input{width:100%;padding-right:46px}.secret button{position:absolute;inset:0 0 0 auto;width:44px;padding:0;display:grid;place-items:center}
